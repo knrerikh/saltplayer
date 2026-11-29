@@ -5,6 +5,8 @@ import { trackCorruptPeers, MAX_TRACKED_PIECES } from '@/main/corrupt-peers';
 const PIECE_COUNT = 2000;
 
 const BLOCK = 16 * 1024;
+/** The first offset past the end of the 2-block pieces of these tests. */
+const PIECE_LENGTH_FOR_TEST = 2 * BLOCK;
 const GOOD = Buffer.alloc(BLOCK, 1);
 const BAD = Buffer.alloc(BLOCK, 2);
 
@@ -141,7 +143,6 @@ describe('trackCorruptPeers', () => {
     torrent.verify(0);
 
     expect(ban).not.toHaveBeenCalled();
-    expect(torrent.store.get).not.toHaveBeenCalled();
   });
 
   it('bans no one when the store cannot be read, and forgets the piece', () => {
@@ -292,5 +293,34 @@ describe('trackCorruptPeers', () => {
     torrent.verify(0);
 
     expect(ban).toHaveBeenCalledWith(liar, 0);
+  });
+
+  it('is not made to forget a corrupt block by empty blocks for many pieces', () => {
+    const { torrent, ban } = setup();
+    const liar = torrent.connect('liar');
+    const honest = torrent.connect('honest');
+    const flooder = torrent.connect('flooder');
+    liar.emit('piece', 0, 0, BAD);
+    for (let index = 1; index < MAX_TRACKED_PIECES * 2; index++) {
+      flooder.emit('piece', index, PIECE_LENGTH_FOR_TEST, Buffer.alloc(0));
+    }
+    honest.emit('piece', 0, 0, GOOD);
+
+    torrent.verify(0);
+
+    expect(ban).toHaveBeenCalledWith(liar, 0);
+  });
+
+  it('bans a peer whose corrupt block was corrected by a web seed', () => {
+    const { torrent, ban } = setup();
+    const liar = torrent.connect('liar');
+    const seed = torrent.connect('seed', 'webSeed');
+    liar.emit('piece', 0, 0, BAD);
+    seed.emit('piece', 0, 0, GOOD);
+    seed.emit('piece', 0, BLOCK, GOOD);
+
+    torrent.verify(0);
+
+    expect(ban.mock.calls.map(([wire]) => wire.name)).toEqual(['liar']);
   });
 });

@@ -206,6 +206,7 @@ describe('Peers that send corrupt data (#126)', () => {
   beforeAll(async () => {
     // Not `saltplayer-*`: StorageManager deletes those as stale sessions, even mid-test.
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corrupt-peers-test-'));
+    fs.mkdirSync(path.join(dir, 'sessions'));
     const files = [generateVideo('first.mp4', 1.5), generateVideo('second.mp4', 1.2)];
 
     const WebTorrent = await loadWebTorrent();
@@ -239,6 +240,13 @@ describe('Peers that send corrupt data (#126)', () => {
   });
 
   /** The honest seed joins `honestDelay` ms after the liar, so the liar's blocks come first. */
+  /** Downloads go under the test's own dir, so they are removed with the fixtures. */
+  function newEngine(): TorrentEngine {
+    const engine = new TorrentEngine(new StorageManager({ baseDir: path.join(dir, 'sessions') }));
+    engines.push(engine);
+    return engine;
+  }
+
   async function addPeers(engine: TorrentEngine, withLiar: boolean, honestDelay = HONEST_SEED_DELAY_MS): Promise<void> {
     const torrent = (engine as any).currentTorrent;
     if (withLiar) {
@@ -276,8 +284,7 @@ describe('Peers that send corrupt data (#126)', () => {
   }
 
   async function startAndRead(fixture: Fixture, withLiar: boolean): Promise<{ engine: TorrentEngine; data: Promise<Buffer> }> {
-    const engine = new TorrentEngine(new StorageManager());
-    engines.push(engine);
+    const engine = newEngine();
     await engine.load(fixture.torrentPath);
     liar.leecherIsDone = () => Boolean((engine as any).currentTorrent?.done);
     // The URL is sent only once the engine has probed the stream, which needs data.
@@ -348,8 +355,7 @@ describe('Peers that send corrupt data (#126)', () => {
     send.mockClear();
     const connectionsBefore = liar.connectionCount;
 
-    const fresh = new TorrentEngine(new StorageManager());
-    engines.push(fresh);
+    const fresh = newEngine();
     await fresh.load(second.torrentPath);
     (fresh as any).currentTorrent.addPeer(liar.address);
 
