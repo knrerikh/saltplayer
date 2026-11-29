@@ -20,6 +20,10 @@ npx vitest run -t "seek"                    # tests whose name matches
 | `tests/unit/torrent.test.ts` | Magnet link validation |
 | `tests/unit/video-files.test.ts` | Video extensions and the choice of the file to play first: samples, extras, series |
 | `tests/unit/torrent-magnet-load.test.ts` | The load contract with a mocked WebTorrent: TCP-only client, DHT bootstrap list, fallback trackers, timeout and removal, settling exactly once, stopping before re-adding |
+| `tests/unit/corrupt-peers.test.ts` | Smart ban with EventEmitter fakes: a corrupt block is banned, an honest co-contributor and duplicate good blocks are not, no store read when digests agree, web seeds ignored, a read error bans no one, the tracked-piece cap, a wire that joins before the pieces exist |
+| `tests/unit/peer-ban-list.test.ts` | Ban list address normalisation (brackets, IPv4-mapped IPv6, case) and the host of a peer address |
+| `tests/unit/torrent-peer-ban.test.ts` | The engine's bans with a mocked WebTorrent: `client.blocked`, a banned wire destroyed, a banned peer not reconnected, bans kept across torrents but not across engines |
+| `tests/integration/corrupt-peers.test.ts` | A real WebTorrent leecher, an honest seed and a peer that serves altered blocks: the liar is banned and never reconnected, the file reads back byte for byte, the honest seed stays, the ban holds for a second torrent but not for a new engine (about a minute) |
 | `tests/unit/torrent-optimization.test.ts` | Piece selection: file deselection, piece windows, critical and sequential ranges, episode switching, seek reprioritisation |
 | `tests/unit/torrent-server.test.ts` | The streaming server binds to loopback only; a local file is served with byte ranges and replaces a loaded torrent; a server stopped or replaced before it starts listening reports nothing |
 | `tests/unit/local-video.test.ts` | Opening a file on disk: range reads, and refusing relative paths, non-video files, directories and missing files |

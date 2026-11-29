@@ -116,7 +116,10 @@ async function importTorrentModule(): Promise<TorrentModule> {
 }
 
 function createEngine(mod: TorrentModule): any {
-  return new mod.TorrentEngine(storageStub as any);
+  const engine: any = new mod.TorrentEngine(storageStub as any);
+  // These mock torrents are not WebTorrent torrents; peer bans have their own test file.
+  engine.banCorruptPeers = vi.fn();
+  return engine;
 }
 
 /** Timeout value under test; falls back so unrelated assertions stay readable. */

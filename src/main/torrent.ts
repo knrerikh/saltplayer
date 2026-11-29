@@ -13,6 +13,8 @@ import {
   readInChunks,
 } from './download-window';
 import { shouldAddWebSeeds } from './web-seed-fallback';
+import { trackCorruptPeers } from './corrupt-peers';
+import { PeerBanList, hostOfPeerAddress } from './peer-ban-list';
 import { BrowserWindow } from 'electron';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
@@ -146,6 +148,8 @@ export class TorrentEngine {
   private serverPort: number | null = null;
   private statusInterval: NodeJS.Timeout | null = null;
   private webSeedTimer: NodeJS.Timeout | null = null;
+  /** Peers proven to send corrupt data (#126): kept for the session, across torrents. */
+  private readonly bannedPeers = new PeerBanList();
   private subtitleTracks: SubtitleTrack[] = [];
   private audioTracks: AudioTrack[] = [];
   private selectedAudioIndex: number | null = null;
@@ -242,6 +246,8 @@ export class TorrentEngine {
       webSeeds: false,
       dht: { bootstrap: DHT_BOOTSTRAP },
     });
+    // WebTorrent consults this before connecting to a peer of a tracker, DHT or PEX.
+    this.client.blocked = this.bannedPeers;
 
     this.client.on('error', (error: any) => {
       console.error('WebTorrent client error:', error);
@@ -448,7 +454,35 @@ export class TorrentEngine {
         });
       });
       this.watchForWebSeedFallback(addedTorrent);
+      this.banCorruptPeers(addedTorrent);
     });
+  }
+
+  /**
+   * Bans, for the session, every peer proven to send corrupt blocks (#126): one of them
+   * makes most pieces fail verification and stalls playback despite a good speed.
+   * Incoming connections from a banned IP are dropped on arrival.
+   */
+  private banCorruptPeers(torrent: any): void {
+    this.refuseBannedReconnects(torrent);
+    torrent.on('wire', (wire: any) => {
+      if (wire.remoteAddress && this.bannedPeers.has(wire.remoteAddress)) wire.destroy();
+    });
+    trackCorruptPeers(torrent, (wire: any, pieceIndex) => {
+      if (wire.remoteAddress) this.bannedPeers.ban(wire.remoteAddress);
+      console.log(`Banned peer ${wire.remoteAddress ?? 'with no address'}: sent a corrupt block of piece ${pieceIndex}`);
+      wire.destroy();
+    });
+  }
+
+  /**
+   * WebTorrent re-queues a closed peer (after 1, 5 and 15 s) through `_addPeer`, which
+   * skips the `client.blocked` check of `addPeer`, so a banned peer would be dialled again.
+   */
+  private refuseBannedReconnects(torrent: any): void {
+    const addPeer = torrent._addPeer.bind(torrent);
+    torrent._addPeer = (peer: unknown, ...rest: unknown[]) =>
+      typeof peer === 'string' && this.bannedPeers.has(hostOfPeerAddress(peer)) ? null : addPeer(peer, ...rest);
   }
 
   /**
