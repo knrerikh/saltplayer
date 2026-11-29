@@ -23,6 +23,11 @@ async function createEngine(): Promise<any> {
 function mockTorrent(): any {
   const torrent: any = new EventEmitter();
   torrent.store = { get: vi.fn((_i: number, _r: unknown, cb: any) => cb(null, Buffer.alloc(BLOCK, 1))) };
+  torrent.pieceLength = BLOCK;
+  torrent.lastPieceLength = BLOCK;
+  torrent.pieces = [null, null];
+  torrent.bitfield = { get: () => false };
+  torrent.wires = [];
   torrent.originalAddPeer = vi.fn(() => ({}));
   torrent._addPeer = torrent.originalAddPeer;
   return torrent;
@@ -79,6 +84,21 @@ describe('TorrentEngine peer bans (#126)', () => {
 
     expect(liar.destroy).toHaveBeenCalled();
     expect(engine.client.blocked.contains('10.0.0.2')).toBe(false);
+  });
+
+  it('destroys the other live wires from a banned IP', async () => {
+    const engine = await createEngine();
+    await engine.initializeClient();
+    const torrent = mockTorrent();
+    const sibling = mockWire('1.2.3.4');
+    const bystander = mockWire('10.0.0.3');
+    torrent.wires.push(sibling, bystander);
+    engine.banCorruptPeers(torrent);
+
+    exposeLiar(torrent, mockWire('::ffff:1.2.3.4'));
+
+    expect(sibling.destroy).toHaveBeenCalled();
+    expect(bystander.destroy).not.toHaveBeenCalled();
   });
 
   it('destroys a banned peer that connects to the player', async () => {

@@ -472,6 +472,10 @@ export class TorrentEngine {
       if (wire.remoteAddress) this.bannedPeers.ban(wire.remoteAddress);
       console.log(`Banned peer ${wire.remoteAddress ?? 'with no address'}: sent a corrupt block of piece ${pieceIndex}`);
       wire.destroy();
+      // The same IP may hold other connections to this torrent.
+      for (const other of torrent.wires ?? []) {
+        if (other.remoteAddress && this.bannedPeers.has(other.remoteAddress)) other.destroy();
+      }
     });
   }
 
