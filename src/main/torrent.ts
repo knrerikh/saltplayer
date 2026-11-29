@@ -465,16 +465,27 @@ export class TorrentEngine {
    */
   private banCorruptPeers(torrent: any): void {
     this.refuseBannedReconnects(torrent);
-    torrent.on('wire', (wire: any) => {
-      if (wire.remoteAddress && this.bannedPeers.has(wire.remoteAddress)) wire.destroy();
+    // The peer id WebTorrent gives each wire, needed to close its connection.
+    const peerIds = new WeakMap<object, string>();
+    // Ending a wire only winds its stream down, and a peer still sending keeps the
+    // connection open meanwhile; removing the peer closes the socket at once.
+    const disconnect = (wire: any): void => {
+      const peerId = peerIds.get(wire);
+      if (peerId) torrent.removePeer(peerId);
+      wire.destroy();
+    };
+
+    torrent.on('wire', (wire: any, peerId?: string) => {
+      if (peerId) peerIds.set(wire, peerId);
+      if (wire.remoteAddress && this.bannedPeers.has(wire.remoteAddress)) disconnect(wire);
     });
     trackCorruptPeers(torrent, (wire: any, pieceIndex) => {
       if (wire.remoteAddress) this.bannedPeers.ban(wire.remoteAddress);
       console.log(`Banned peer ${wire.remoteAddress ?? 'with no address'}: sent a corrupt block of piece ${pieceIndex}`);
-      wire.destroy();
+      disconnect(wire);
       // The same IP may hold other connections to this torrent.
       for (const other of torrent.wires ?? []) {
-        if (other.remoteAddress && this.bannedPeers.has(other.remoteAddress)) other.destroy();
+        if (other.remoteAddress && this.bannedPeers.has(other.remoteAddress)) disconnect(other);
       }
     });
   }
