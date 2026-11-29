@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { trackCorruptPeers, MAX_TRACKED_PIECES } from '@/main/corrupt-peers';
 
+const PIECE_COUNT = 2000;
+
 const BLOCK = 16 * 1024;
 const GOOD = Buffer.alloc(BLOCK, 1);
 const BAD = Buffer.alloc(BLOCK, 2);
@@ -14,6 +16,10 @@ class FakeWire extends EventEmitter {
 
 class FakeTorrent extends EventEmitter {
   pieceLength = BLOCK * 2;
+  lastPieceLength = BLOCK * 2;
+  pieces: unknown[] = new Array(PIECE_COUNT).fill(null);
+  verifiedPieces = new Set<number>();
+  bitfield = { get: (index: number) => this.verifiedPieces.has(index) };
   stored = new Map<string, Buffer>();
   readError: Error | null = null;
   store = {
@@ -31,6 +37,7 @@ class FakeTorrent extends EventEmitter {
 
   verify(index: number, blocks: Record<number, Buffer> = { 0: GOOD, [BLOCK]: GOOD }): void {
     for (const [offset, data] of Object.entries(blocks)) this.stored.set(`${index}:${offset}`, data);
+    this.verifiedPieces.add(index);
     this.emit('verified', index);
   }
 }
@@ -183,17 +190,105 @@ describe('trackCorruptPeers', () => {
     expect(ban).toHaveBeenCalledWith(liar, MAX_TRACKED_PIECES);
   });
 
-  it('judges a wire that connected before the pieces existed', () => {
+  it('judges a wire that connected before the metadata arrived', () => {
     const torrent = new FakeTorrent();
-    delete (torrent as any).pieceLength;
+    const metadata = torrent.pieces;
+    torrent.pieces = [];
     const ban = vi.fn();
     trackCorruptPeers(torrent as any, ban);
     const liar = torrent.connect('liar');
     const honest = torrent.connect('honest');
 
+    torrent.pieces = metadata;
     liar.emit('piece', 0, 0, BAD);
     honest.emit('piece', 0, 0, GOOD);
-    torrent.pieceLength = BLOCK * 2;
+    torrent.verify(0);
+
+    expect(ban).toHaveBeenCalledWith(liar, 0);
+  });
+
+  it('ignores blocks that are not the shape WebTorrent requests', () => {
+    const { torrent, ban } = setup();
+    const honest = torrent.connect('honest');
+    const odd = torrent.connect('odd');
+
+    honest.emit('piece', 0, 0, GOOD);
+    odd.emit('piece', 0, 0, Buffer.alloc(100, 9));
+    odd.emit('piece', 0, 100, Buffer.alloc(BLOCK, 9));
+    torrent.verify(0);
+
+    expect(ban).not.toHaveBeenCalled();
+    expect(torrent.store.get).not.toHaveBeenCalled();
+  });
+
+  it('expects the shorter length for the last piece', () => {
+    const { torrent, ban } = setup();
+    torrent.lastPieceLength = 1000;
+    const last = PIECE_COUNT - 1;
+    const liar = torrent.connect('liar');
+    const honest = torrent.connect('honest');
+
+    liar.emit('piece', last, 0, Buffer.alloc(1000, 2));
+    honest.emit('piece', last, 0, Buffer.alloc(1000, 1));
+    honest.emit('piece', last, 0, GOOD); // a full block does not fit the last piece
+    torrent.verify(last, { 0: Buffer.alloc(1000, 1) });
+
+    expect(ban).toHaveBeenCalledTimes(1);
+    expect(ban).toHaveBeenCalledWith(liar, last);
+  });
+
+  it('ignores a piece index out of range', () => {
+    const { torrent, ban } = setup();
+    const a = torrent.connect('a');
+    const b = torrent.connect('b');
+
+    for (const index of [PIECE_COUNT, -1]) {
+      a.emit('piece', index, 0, BAD);
+      b.emit('piece', index, 0, GOOD);
+    }
+    torrent.verify(PIECE_COUNT);
+    torrent.verify(-1);
+
+    expect(ban).not.toHaveBeenCalled();
+  });
+
+  it('does not record blocks of a piece that is already verified', () => {
+    const { torrent, ban } = setup();
+    const liar = torrent.connect('liar');
+    const honest = torrent.connect('honest');
+    honest.emit('piece', 0, 0, GOOD);
+    torrent.verify(0);
+
+    liar.emit('piece', 0, 0, BAD);
+    honest.emit('piece', 0, 0, GOOD);
+    torrent.emit('verified', 0);
+
+    expect(ban).not.toHaveBeenCalled();
+    expect(torrent.store.get).not.toHaveBeenCalled();
+  });
+
+  it('stops recording after four times the blocks of a piece', () => {
+    const { torrent, ban } = setup();
+    const noisy = Array.from({ length: 10 }, (_, i) => torrent.connect(`noisy${i}`));
+    const liar = torrent.connect('liar');
+    const honest = torrent.connect('honest');
+    // 2 blocks per piece: room for 8 records
+    noisy.slice(0, 8).forEach((wire) => wire.emit('piece', 0, 0, GOOD));
+    liar.emit('piece', 0, 0, BAD);
+    honest.emit('piece', 0, 0, GOOD);
+
+    torrent.verify(0);
+
+    expect(ban).not.toHaveBeenCalled();
+  });
+
+  it('counts the same block from the same wire once', () => {
+    const { torrent, ban } = setup();
+    const wire = torrent.connect('greedy');
+    const liar = torrent.connect('liar');
+    for (let i = 0; i < 20; i++) wire.emit('piece', 0, 0, GOOD);
+    liar.emit('piece', 0, 0, BAD);
+
     torrent.verify(0);
 
     expect(ban).toHaveBeenCalledWith(liar, 0);

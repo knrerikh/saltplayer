@@ -19,10 +19,24 @@ export class PeerBanList {
   }
 }
 
-/** Makes `[::1]`, `::FFFF:1.2.3.4` and `1.2.3.4` comparable. */
+/**
+ * Gives one spelling to every way of writing the same IP: no brackets or zone id, IPv6
+ * compressed and lowercase, IPv4-mapped IPv6 as plain IPv4.
+ */
 export function normalizeAddress(address: string): string {
-  const host = address.replace(/^\[|\]$/g, '').toLowerCase();
-  return host.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
+  const host = address.replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  if (!host.includes(':')) return host;
+
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${host}]`).hostname.slice(1, -1);
+  } catch {
+    return host.toLowerCase();
+  }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+  if (!mapped) return canonical;
+  const [high, low] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
 /** The host of an `ip:port` or `[ipv6]:port` string. */

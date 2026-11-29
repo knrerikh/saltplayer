@@ -1,12 +1,20 @@
 import { createHash } from 'crypto';
 import type { EventEmitter } from 'events';
 
+/** The size WebTorrent requests blocks in. */
+const BLOCK_LENGTH = 16 * 1024;
+
 /**
- * Pieces whose blocks are remembered at once. A piece is normally forgotten when it
- * verifies; the cap is for pieces that are deselected and never verified. A 4 MB piece
- * holds 256 records of about 150 bytes, so the worst case is about 20 MB.
+ * Pieces whose blocks are remembered at once. A piece is forgotten when it verifies, so
+ * only pieces in flight need records; the cap is for pieces that are deselected and never
+ * verified. Losing a record can only hide a liar, never accuse an honest peer.
+ *
+ * Worst case: a piece keeps at most `RECORDS_PER_BLOCK` records per block, so a 4 MB
+ * piece (256 blocks) holds 1024 records of about 150 bytes, and 128 pieces come to about
+ * 20 MB.
  */
-export const MAX_TRACKED_PIECES = 512;
+export const MAX_TRACKED_PIECES = 128;
+const RECORDS_PER_BLOCK = 4;
 
 const WEB_SEED = 'webSeed';
 
@@ -18,6 +26,11 @@ export interface TrackedWire extends EventEmitter {
 
 /** The part of a WebTorrent torrent this module relies on. */
 export interface TrackedTorrent extends EventEmitter {
+  pieceLength: number;
+  lastPieceLength: number;
+  /** Empty until the metadata is known. */
+  pieces: unknown[];
+  bitfield: { get(index: number): boolean };
   store: {
     get(index: number, range: { offset: number; length: number }, callback: StoreCallback): void;
   };
@@ -28,6 +41,13 @@ interface BlockRecord {
   length: number;
   digest: string;
   wire: TrackedWire;
+}
+
+interface PieceRecords {
+  blocks: BlockRecord[];
+  /** The digests each wire has already sent, per offset. */
+  seen: Map<TrackedWire, Set<string>>;
+  limit: number;
 }
 
 const sha1 = (data: Buffer): string => createHash('sha1').update(data).digest('hex');
@@ -46,17 +66,36 @@ export function trackCorruptPeers(
   torrent: TrackedTorrent,
   ban: (wire: TrackedWire, pieceIndex: number) => void,
 ): void {
-  const pieces = new Map<number, BlockRecord[]>();
+  const pieces = new Map<number, PieceRecords>();
   const banned = new WeakSet<TrackedWire>();
 
+  /** The length of a block WebTorrent would request at `offset`, or 0 if it requests none there. */
+  const requestedLength = (index: number, offset: number): number => {
+    if (!Number.isInteger(index) || index < 0 || index >= torrent.pieces.length) return 0;
+    if (offset % BLOCK_LENGTH !== 0) return 0;
+    const pieceLength = index === torrent.pieces.length - 1 ? torrent.lastPieceLength : torrent.pieceLength;
+    return Math.max(0, Math.min(BLOCK_LENGTH, pieceLength - offset));
+  };
+
   const record = (wire: TrackedWire, index: number, offset: number, block: Buffer): void => {
-    let blocks = pieces.get(index);
-    if (!blocks) {
-      blocks = [];
-      pieces.set(index, blocks);
+    // Unsolicited blocks and late duplicates of a verified piece prove nothing.
+    if (block.length !== requestedLength(index, offset) || torrent.bitfield.get(index)) return;
+
+    let piece = pieces.get(index);
+    if (!piece) {
+      piece = { blocks: [], seen: new Map(), limit: RECORDS_PER_BLOCK * Math.ceil(torrent.pieceLength / BLOCK_LENGTH) };
+      pieces.set(index, piece);
       if (pieces.size > MAX_TRACKED_PIECES) pieces.delete(pieces.keys().next().value as number);
     }
-    blocks.push({ offset, length: block.length, digest: sha1(block), wire });
+    // A peer could otherwise grow the list without bound by repeating blocks.
+    if (piece.blocks.length >= piece.limit) return;
+    const digest = sha1(block);
+    const key = `${offset}:${digest}`;
+    const sent = piece.seen.get(wire) ?? new Set<string>();
+    if (sent.has(key)) return;
+    sent.add(key);
+    piece.seen.set(wire, sent);
+    piece.blocks.push({ offset, length: block.length, digest, wire });
   };
 
   torrent.on('wire', (wire: TrackedWire) => {
@@ -65,7 +104,7 @@ export function trackCorruptPeers(
   });
 
   torrent.on('verified', (index: number) => {
-    const blocks = pieces.get(index);
+    const blocks = pieces.get(index)?.blocks;
     pieces.delete(index);
     if (!blocks) return;
 

@@ -59,7 +59,8 @@ See proposal.md – Why. The current state of the code:
 
 - [Relies on WebTorrent internals: the wire's `piece` event, the torrent's `verified` event, `store.get`, `client.blocked.contains`, and the private `_addPeer` used for reconnects] → WebTorrent is pinned at 2.8.5. An end-to-end test with a real client and a lying peer fails if any of these changes.
 - [Hashing cost] → about 400 blocks/s at 6 MB/s, each a 16 KB SHA-1: well under 1% of a core.
-- [A peer behind the same NAT IP as the liar is banned too] → accepted, as in libtorrent. Session-only bans limit the damage.
+- [Banning by IP: an honest peer behind the same CGNAT or LAN address as the liar is banned too] → accepted, as in libtorrent. Bans last for the session only, which limits the damage. All live connections from a banned IP are closed.
+- [Only well-formed blocks are judged] → a block counts only when it has the shape WebTorrent requests (16 KB aligned, or the shorter last block of a piece), so an unsolicited block of another size can neither frame an honest peer nor hide a liar. Blocks of pieces already verified are ignored, and the records per piece are capped.
 - [A piece whose good data was read from a corrupt store] → the store holds only data that passed its SHA-1, so the reference is trusted.
 - [The store read races with `releaseFile()` truncating a file] → a read error drops the records without banning anyone.
 
