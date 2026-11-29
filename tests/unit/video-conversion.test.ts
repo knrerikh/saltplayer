@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildConversionArgs,
+  buildConversionInputArgs,
   detectVideoConversion,
   fitWithin1080p,
 } from '@/main/video-conversion';
@@ -123,5 +124,15 @@ describe('buildConversionArgs', () => {
   it('takes the first video stream', () => {
     const args = buildConversionArgs({ platform: 'linux', width: 3840, height: 2160 });
     expect(args.slice(0, 2)).toEqual(['-map', '0:v:0']);
+  });
+});
+
+describe('buildConversionInputArgs', () => {
+  it('decodes the picture with VideoToolbox on macOS, sparing the CPU that tone mapping needs', () => {
+    expect(buildConversionInputArgs('darwin')).toEqual(['-hwaccel', 'videotoolbox']);
+  });
+
+  it.each(['linux', 'win32'] as const)('decodes in software on %s', (platform) => {
+    expect(buildConversionInputArgs(platform)).toEqual([]);
   });
 });

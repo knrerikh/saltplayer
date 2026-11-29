@@ -48,6 +48,16 @@ export function fitWithin1080p(width: number, height: number): { width: number; 
   return scale === 1 ? { width, height } : { width: toEven(width * scale), height: toEven(height * scale) };
 }
 
+/**
+ * ffmpeg input options for the converted video. On macOS VideoToolbox decodes the HEVC,
+ * which on a laptop CPU costs about as much as the scaling and tone mapping together, so
+ * the CPU keeps up even when it is throttled; the frames are the same as from software
+ * decoding. Where VideoToolbox cannot decode a stream, ffmpeg falls back to software.
+ */
+export function buildConversionInputArgs(platform: NodeJS.Platform): string[] {
+  return platform === 'darwin' ? ['-hwaccel', 'videotoolbox'] : [];
+}
+
 function encoderArgs(platform: NodeJS.Platform): string[] {
   return platform === 'darwin'
     ? ['-c:v', 'h264_videotoolbox', '-b:v', '8M']

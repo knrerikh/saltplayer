@@ -28,6 +28,7 @@ import {
   VIDEO_CONVERSION_PARAM,
   VideoConversion,
   buildConversionArgs,
+  buildConversionInputArgs,
   detectVideoConversion,
 } from './video-conversion';
 
@@ -978,6 +979,7 @@ export class TorrentEngine {
     }
 
     if (conversion) {
+      command.inputOptions(buildConversionInputArgs(process.platform));
       command.outputOptions(buildConversionArgs({ platform: process.platform, width: conversion.width, height: conversion.height }));
     } else {
       command.videoCodec('copy');

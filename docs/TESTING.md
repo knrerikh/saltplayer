@@ -26,8 +26,8 @@ npx vitest run -t "seek"                    # tests whose name matches
 | `tests/integration/local-file-playback.test.ts` | Real media end to end: a generated MKV with AC3 audio is probed, needs transcoding and streams out of ffmpeg as Matroska; a generated 10-bit HEVC clip is converted to H.264 at 1080p |
 | `tests/unit/fetch-ffmpeg.test.ts` | `scripts/fetch-ffmpeg.mjs`: the asset chosen per platform, checksum refusal, unpacking only ffmpeg and ffprobe, skipping a download that is already installed |
 | `tests/unit/media-tools.test.ts` | Where the bundled ffmpeg and ffprobe are: `vendor/ffmpeg` in development, the resources folder when installed, `.exe` on Windows |
-| `tests/unit/video-conversion.test.ts` | Dolby Vision profile 5 detection from ffprobe JSON (the probed Netflix file, profile 8.1, SDR, H.264, no video), the 1080p size cap and the ffmpeg arguments per platform |
-| `tests/unit/torrent-conversion.test.ts` | The converted stream with ffmpeg replaced by a double: the URL the player gets, the options ffmpeg receives with and without audio track and start time, and the fallback when the conversion cannot start |
+| `tests/unit/video-conversion.test.ts` | Dolby Vision profile 5 detection from ffprobe JSON (the probed Netflix file, profile 8.1, SDR, H.264, no video), the 1080p size cap, VideoToolbox decoding on macOS only, and the ffmpeg arguments per platform |
+| `tests/unit/torrent-conversion.test.ts` | The converted stream with ffmpeg replaced by a double: the URL the player gets, the input and output options ffmpeg receives with and without audio track and start time, and the fallback when the conversion cannot start |
 | `tests/integration/open-local-file.test.tsx` | Dropping or picking a video or `.torrent`, routing each to its IPC call, and the status bar of a local file |
 | `tests/unit/storage.test.ts` | Temp directory creation and cleanup, size and free-space checks, and stale-session cleanup that keeps live sessions (`session.pid`) |
 | `tests/unit/launch-args.test.ts` | Picking the file to open out of `argv` (packaged and development, flags, relative paths) |

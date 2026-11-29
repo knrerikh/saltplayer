@@ -35,7 +35,7 @@ If the file has several audio tracks, pick one from the audio menu in the contro
 
 ### Dolby Vision
 
-Dolby Vision profile 5 files (typical for Netflix 2160p WEB-DL releases) would show a purple and green cast in any plain player, so Salt Player converts them while playing: the picture is tone-mapped to normal SDR colours and delivered at up to 1080p (a 4K source is scaled down, a smaller one is left as it is). This uses the processor; on a slow computer playback can stutter. Seeking or switching the audio track takes a few seconds while the conversion restarts, and a spinner shows meanwhile. Other Dolby Vision files and HDR10 play as they are. If the conversion cannot start, the video plays unconverted and a message says its colours may be wrong.
+Dolby Vision profile 5 files (typical for Netflix 2160p WEB-DL releases) would show a purple and green cast in any plain player, so Salt Player converts them while playing: the picture is tone-mapped to normal SDR colours and delivered at up to 1080p (a 4K source is scaled down, a smaller one is left as it is). This uses the processor (on a Mac the graphics chip decodes the video, which takes much of the load off); on a slow computer playback can stutter. Seeking or switching the audio track takes a few seconds while the conversion restarts, and a spinner shows meanwhile. Other Dolby Vision files and HDR10 play as they are. If the conversion cannot start, the video plays unconverted and a message says its colours may be wrong.
 
 ### Subtitles
 
