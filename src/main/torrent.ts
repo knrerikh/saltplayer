@@ -482,12 +482,28 @@ export class TorrentEngine {
     trackCorruptPeers(torrent, (wire: any, pieceIndex) => {
       if (wire.remoteAddress) this.bannedPeers.ban(wire.remoteAddress);
       console.log(`Banned peer ${wire.remoteAddress ?? 'with no address'}: sent a corrupt block of piece ${pieceIndex}`);
+      this.dropQueuedPeersOfBannedIps(torrent);
       disconnect(wire);
-      // The same IP may hold other connections to this torrent.
-      for (const other of torrent.wires ?? []) {
+      // The same IP may hold other connections to this torrent. Removing a peer shortens
+      // `torrent.wires`, so walk a copy.
+      for (const other of [...(torrent.wires ?? [])]) {
         if (other.remoteAddress && this.bannedPeers.has(other.remoteAddress)) disconnect(other);
       }
     });
+  }
+
+  /**
+   * `removePeer()` dials the next entry of WebTorrent's connect queue without looking at
+   * the ban list, so entries for a banned IP (any port) are taken out first.
+   */
+  private dropQueuedPeersOfBannedIps(torrent: any): void {
+    const queue: any[] | undefined = torrent._queue;
+    if (!queue) return;
+    const doomed = queue.filter((peer) => this.bannedPeers.has(hostOfPeerAddress(peer.addr)));
+    for (const peer of doomed) {
+      queue.splice(queue.indexOf(peer), 1);
+      torrent.removePeer(peer.id);
+    }
   }
 
   /**

@@ -114,6 +114,40 @@ describe('TorrentEngine peer bans (#126)', () => {
     expect(bystander.destroy).not.toHaveBeenCalled();
   });
 
+  it('disconnects every wire of the banned IP even when removing one shortens torrent.wires', async () => {
+    const engine = await createEngine();
+    await engine.initializeClient();
+    const torrent = mockTorrent();
+    const siblings = [mockWire('1.2.3.4'), mockWire('1.2.3.4'), mockWire('1.2.3.4')];
+    siblings.forEach((wire, i) => { wire.peerId = `1.2.3.4:${7000 + i}`; torrent.wires.push(wire); });
+    torrent.removePeer = vi.fn((id: string) => {
+      const at = torrent.wires.findIndex((w: any) => w.peerId === id);
+      if (at >= 0) torrent.wires.splice(at, 1);
+    });
+    engine.banCorruptPeers(torrent);
+    siblings.forEach((wire) => torrent.emit('wire', wire, wire.peerId));
+
+    exposeLiar(torrent, mockWire('1.2.3.4'), '1.2.3.4:6881');
+
+    siblings.forEach((wire) => expect(torrent.removePeer).toHaveBeenCalledWith(wire.peerId));
+  });
+
+  it('drops queued connections to the banned IP and keeps the others', async () => {
+    const engine = await createEngine();
+    await engine.initializeClient();
+    const torrent = mockTorrent();
+    const queuedBanned = { id: '1.2.3.4:7000', addr: '1.2.3.4:7000' };
+    const queuedOther = { id: '[::1]:7000', addr: '[::1]:7000' };
+    torrent._queue = [queuedBanned, queuedOther];
+    engine.banCorruptPeers(torrent);
+
+    exposeLiar(torrent, mockWire('1.2.3.4'), '1.2.3.4:6881');
+
+    expect(torrent._queue).toEqual([queuedOther]);
+    expect(torrent.removePeer).toHaveBeenCalledWith('1.2.3.4:7000');
+    expect(torrent.removePeer).not.toHaveBeenCalledWith('[::1]:7000');
+  });
+
   it('destroys a banned peer that connects to the player', async () => {
     const engine = await createEngine();
     await engine.initializeClient();

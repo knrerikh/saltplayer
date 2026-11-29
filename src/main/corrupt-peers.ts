@@ -68,6 +68,8 @@ export function trackCorruptPeers(
 ): void {
   const pieces = new Map<number, PieceRecords>();
   const banned = new WeakSet<TrackedWire>();
+  /** Pieces a web seed sent a block of: its blocks are not kept, but it may have been the good copy. */
+  const webSeeded = new Set<number>();
 
   /** The length of a block WebTorrent would request at `offset`, or 0 if it requests none there. */
   const requestedLength = (index: number, offset: number): number => {
@@ -79,7 +81,8 @@ export function trackCorruptPeers(
 
   const record = (wire: TrackedWire, index: number, offset: number, block: Buffer): void => {
     // Unsolicited blocks and late duplicates of a verified piece prove nothing.
-    if (block.length !== requestedLength(index, offset) || torrent.bitfield.get(index)) return;
+    const expected = requestedLength(index, offset);
+    if (expected === 0 || block.length !== expected || torrent.bitfield.get(index)) return;
 
     let piece = pieces.get(index);
     if (!piece) {
@@ -99,7 +102,12 @@ export function trackCorruptPeers(
   };
 
   torrent.on('wire', (wire: TrackedWire) => {
-    if (wire.type === WEB_SEED) return;
+    if (wire.type === WEB_SEED) {
+      wire.on('piece', (index: number, offset: number, block: Buffer) => {
+        if (block.length > 0 && requestedLength(index, offset) > 0 && !torrent.bitfield.get(index)) webSeeded.add(index);
+      });
+      return;
+    }
     wire.on('piece', (index: number, offset: number, block: Buffer) => record(wire, index, offset, block));
   });
 
@@ -108,7 +116,8 @@ export function trackCorruptPeers(
     pieces.delete(index);
     if (!blocks) return;
 
-    const disputed = disputedOffsets(blocks);
+    // A corrupt block that a web seed later corrected is alone at its offset.
+    const disputed = disputedOffsets(blocks, webSeeded.delete(index));
     disputed.forEach((length, offset) => {
       torrent.store.get(index, { offset, length }, (error, stored) => {
         if (error || !stored) return;
@@ -127,8 +136,11 @@ export function trackCorruptPeers(
   });
 }
 
-/** Offsets (with block length) at which received blocks have more than one digest. */
-function disputedOffsets(blocks: BlockRecord[]): Map<number, number> {
+/**
+ * Offsets (with block length) at which received blocks have more than one digest, or all
+ * of them when `checkAll` says the verified data may have come from elsewhere.
+ */
+function disputedOffsets(blocks: BlockRecord[], checkAll: boolean): Map<number, number> {
   const digests = new Map<number, Set<string>>();
   const lengths = new Map<number, number>();
   for (const { offset, digest, length } of blocks) {
@@ -137,6 +149,6 @@ function disputedOffsets(blocks: BlockRecord[]): Map<number, number> {
     digests.set(offset, seen);
     lengths.set(offset, length);
   }
-  for (const [offset, seen] of digests) if (seen.size < 2) lengths.delete(offset);
+  for (const [offset, seen] of digests) if (!checkAll && seen.size < 2) lengths.delete(offset);
   return lengths;
 }
