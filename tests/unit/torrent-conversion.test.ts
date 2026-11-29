@@ -6,7 +6,7 @@ import type { PassThrough } from 'stream';
 import { TorrentEngine } from '@/main/torrent';
 import { StorageManager } from '@/main/storage';
 import { IPC_CHANNELS } from '@/shared/types';
-import type { VideoConversion } from '@/main/video-conversion';
+import { buildConversionInputArgs, type VideoConversion } from '@/main/video-conversion';
 
 const send = vi.fn();
 
@@ -19,6 +19,7 @@ const ffmpegDouble = vi.hoisted(() => {
   class FakeCommand {
     input: string;
     seek: number | undefined;
+    inputArgs: string[] = [];
     options: string[] = [];
     audioCodecs: string[] = [];
     videoCodecs: string[] = [];
@@ -29,6 +30,7 @@ const ffmpegDouble = vi.hoisted(() => {
     }
 
     seekInput(seconds: number) { this.seek = seconds; return this; }
+    inputOptions(options: string[]) { this.inputArgs.push(...options); return this; }
     outputOptions(options: string[]) { this.options.push(...options); return this; }
     audioCodec(codec: string) { this.audioCodecs.push(codec); return this; }
     audioChannels() { return this; }
@@ -195,6 +197,15 @@ describe('Converting a Dolby Vision video (#94)', () => {
       expect(command.seek).toBeUndefined();
     });
 
+    it('decodes the picture the way the platform does it fastest', async () => {
+      stubProbe(engine, { videoConversion: DOLBY_VISION });
+      await engine.selectFile('Movie.mp4');
+
+      await request(engine, 'transcode=true&video=sdr');
+
+      expect(lastCommand().inputArgs).toEqual(buildConversionInputArgs(process.platform));
+    });
+
     it('restarts the conversion at the requested time', async () => {
       stubProbe(engine, { videoConversion: DOLBY_VISION });
       await engine.selectFile('Movie.mp4');
@@ -227,6 +238,7 @@ describe('Converting a Dolby Vision video (#94)', () => {
       const command = lastCommand();
       expect(command.videoCodecs).toEqual(['copy']);
       expect(command.options).not.toContain('-vf');
+      expect(command.inputArgs).toEqual([]);
     });
 
     it('copies the picture when the URL asks for a conversion the probe did not find', async () => {

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Magnets that find their peers through DHT timed out** ([#122](https://github.com/knrerikh/saltplayer/issues/122)): DHT started only from the three routers built into WebTorrent, and on networks where two of them do not answer it was left with a single node and found no peers. A rutracker magnet, whose tracker gives an anonymous announce no peers, failed with *Timeout: torrent loading took too long* after 60 s. DHT now also starts from `dht.libtorrent.org`, and the same magnet loads in about a second.
+- **Dolby Vision episodes stuttered on a Mac** ([#124](https://github.com/knrerikh/saltplayer/issues/124)): converting a 4K Dolby Vision profile 5 picture decoded the HEVC on the CPU, scaled it and tone-mapped it. On a MacBook Pro 2019 that ran at only 1.2–1.4× realtime once macOS throttled the hot CPU, so busy scenes fell behind and playback stopped to load, although the download was fast enough. On macOS the picture is now decoded by VideoToolbox: on the same throttled CPU the conversion runs at 1.57× instead of 1.38× and takes about 20 % less CPU time per second of video. The frames are identical to software decoding.
 
 ### Changed
 
