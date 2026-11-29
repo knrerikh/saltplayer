@@ -28,6 +28,7 @@ function mockTorrent(): any {
   torrent.pieces = [null, null];
   torrent.bitfield = { get: () => false };
   torrent.wires = [];
+  torrent.removePeer = vi.fn();
   torrent.originalAddPeer = vi.fn(() => ({}));
   torrent._addPeer = torrent.originalAddPeer;
   return torrent;
@@ -40,10 +41,10 @@ function mockWire(remoteAddress: string, type = 'tcpOutgoing'): any {
 }
 
 /** A liar and an honest peer both sent block 0 of piece 0; the piece verified. */
-function exposeLiar(torrent: any, liar: any): void {
+function exposeLiar(torrent: any, liar: any, liarPeerId = '1.2.3.4:6881'): void {
   const honest = mockWire('10.0.0.2');
-  torrent.emit('wire', honest);
-  torrent.emit('wire', liar);
+  torrent.emit('wire', honest, '10.0.0.2:6881');
+  torrent.emit('wire', liar, liarPeerId);
   liar.emit('piece', 0, 0, Buffer.alloc(BLOCK, 2));
   honest.emit('piece', 0, 0, Buffer.alloc(BLOCK, 1));
   torrent.emit('verified', 0);
@@ -70,6 +71,18 @@ describe('TorrentEngine peer bans (#126)', () => {
     expect(liar.destroy).toHaveBeenCalled();
     expect(engine.client.blocked.contains('1.2.3.4')).toBe(true);
     expect(engine.client.blocked.contains('10.0.0.2')).toBe(false);
+  });
+
+  it("closes the liar's connection at once instead of letting the wire wind down", async () => {
+    const engine = await createEngine();
+    await engine.initializeClient();
+    const torrent = mockTorrent();
+    engine.banCorruptPeers(torrent);
+
+    exposeLiar(torrent, mockWire('1.2.3.4'), '1.2.3.4:6881');
+
+    expect(torrent.removePeer).toHaveBeenCalledWith('1.2.3.4:6881');
+    expect(torrent.removePeer).not.toHaveBeenCalledWith('10.0.0.2:6881');
   });
 
   it('destroys a lying wire that has no address without touching the list', async () => {
