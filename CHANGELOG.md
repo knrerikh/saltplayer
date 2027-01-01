@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2027-01-01
+
 ### Fixed
 
 - **Magnets that find their peers through DHT timed out** ([#122](https://github.com/knrerikh/saltplayer/issues/122)): DHT started only from the three routers built into WebTorrent, and on networks where two of them do not answer it was left with a single node and found no peers. A rutracker magnet, whose tracker gives an anonymous announce no peers, failed with *Timeout: torrent loading took too long* after 60 s. DHT now also starts from `dht.libtorrent.org`, and the same magnet loads in about a second.
@@ -246,7 +248,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Full API documentation in code comments
 - Architecture documentation
 
-[Unreleased]: https://github.com/knrerikh/saltplayer/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/knrerikh/saltplayer/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/knrerikh/saltplayer/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/knrerikh/saltplayer/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/knrerikh/saltplayer/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/knrerikh/saltplayer/compare/v1.6.2...v1.7.0
