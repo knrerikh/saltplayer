@@ -9,7 +9,7 @@ import * as path from 'path';
 // speaks the real protocol.
 import Wire from 'bittorrent-protocol';
 import { hostMediaTools } from '@/main/media-tools';
-import { TorrentEngine } from '@/main/torrent';
+import { FALLBACK_TRACKERS, TorrentEngine } from '@/main/torrent';
 import { StorageManager } from '@/main/storage';
 import { IPC_CHANNELS } from '@/shared/types';
 
@@ -39,21 +39,10 @@ interface Fixture {
   infoHash: string;
 }
 
-interface LiarConnection {
-  socket: net.Socket;
-  /**
-   * The leecher closed it while its torrent was still downloading. A finished torrent
-   * drops the peers it no longer needs, which is not a ban.
-   */
-  closedWhileDownloading: boolean;
-}
-
 /** Speaks BitTorrent, advertises everything and answers every request with inverted bytes. */
 class LyingPeer {
-  readonly connections: LiarConnection[] = [];
+  readonly connections: net.Socket[] = [];
   blocksServed = 0;
-  /** Asked when a connection closes; set by the test to look at the leecher's torrent. */
-  leecherIsDone: () => boolean = () => false;
   private readonly server = net.createServer((socket) => this.accept(socket));
   private readonly files = new Map<string, Buffer>();
 
@@ -69,10 +58,6 @@ class LyingPeer {
     return `${LIAR_HOST}:${this.port}`;
   }
 
-  get disconnected(): boolean {
-    return this.connections.some((c) => c.closedWhileDownloading);
-  }
-
   serve(fixture: Fixture): void {
     this.files.set(fixture.infoHash, fixture.bytes);
   }
@@ -82,14 +67,12 @@ class LyingPeer {
   }
 
   close(): void {
-    this.connections.forEach((c) => c.socket.destroy());
+    this.connections.forEach((socket) => socket.destroy());
     this.server.close();
   }
 
   private accept(socket: net.Socket): void {
-    const connection: LiarConnection = { socket, closedWhileDownloading: false };
-    this.connections.push(connection);
-    socket.on('close', () => { connection.closedWhileDownloading = !this.leecherIsDone(); });
+    this.connections.push(socket);
     socket.on('error', () => {});
 
     const wire = new Wire();
@@ -175,6 +158,7 @@ describe('Peers that send corrupt data (#126)', () => {
   let seeder: any;
   let honestWireClosings: number;
   let liar: LyingPeer;
+  let liarDisconnected: boolean;
   let engines: TorrentEngine[];
 
   /** A few MB of high-bitrate noisy video: a couple of hundred pieces of 16 KB. */
@@ -204,6 +188,9 @@ describe('Peers that send corrupt data (#126)', () => {
   }
 
   beforeAll(async () => {
+    // The test brings its own peers. An announce to a public tracker that is cut short
+    // rejects inside bittorrent-tracker, unhandled, and fails the run.
+    FALLBACK_TRACKERS.length = 0;
     // Not `saltplayer-*`: StorageManager deletes those as stale sessions, even mid-test.
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corrupt-peers-test-'));
     fs.mkdirSync(path.join(dir, 'sessions'));
@@ -225,6 +212,7 @@ describe('Peers that send corrupt data (#126)', () => {
 
   beforeEach(() => {
     engines = [];
+    liarDisconnected = false;
   });
 
   afterEach(async () => {
@@ -239,7 +227,6 @@ describe('Peers that send corrupt data (#126)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  /** The honest seed joins `honestDelay` ms after the liar, so the liar's blocks come first. */
   /** Downloads go under the test's own dir, so they are removed with the fixtures. */
   function newEngine(): TorrentEngine {
     const engine = new TorrentEngine(new StorageManager({ baseDir: path.join(dir, 'sessions') }));
@@ -247,9 +234,26 @@ describe('Peers that send corrupt data (#126)', () => {
     return engine;
   }
 
+  /**
+   * Notes when the leecher closes its connection to the liar. Watched on the leecher's
+   * own socket: with unsent data queued, macOS may tell the liar only seconds later, when
+   * the download is over. A finished torrent drops the peers it no longer needs, which is
+   * not a ban, so only a close during the download counts.
+   */
+  function watchLiarConnection(torrent: any): void {
+    torrent.on('wire', (wire: any, peerId: string) => {
+      if (wire.remoteAddress !== LIAR_HOST) return;
+      torrent._peers.get(peerId).conn.once('close', () => {
+        if (!torrent.done) liarDisconnected = true;
+      });
+    });
+  }
+
+  /** The honest seed joins `honestDelay` ms after the liar, so the liar's blocks come first. */
   async function addPeers(engine: TorrentEngine, withLiar: boolean, honestDelay = HONEST_SEED_DELAY_MS): Promise<void> {
     const torrent = (engine as any).currentTorrent;
     if (withLiar) {
+      watchLiarConnection(torrent);
       torrent.addPeer(liar.address);
       await sleep(honestDelay);
     }
@@ -260,7 +264,7 @@ describe('Peers that send corrupt data (#126)', () => {
     return vi.waitFor(
       () => {
         if (liar.blocksServed === 0) throw new Error('The liar never served a block: the harness is not exercising a ban');
-        if (!liar.disconnected) throw new Error('The leecher never closed the liar connection: not banned');
+        if (!liarDisconnected) throw new Error('The leecher never closed the liar connection: not banned');
       },
       { timeout: BAN_TIMEOUT_MS, interval: 200 },
     );
@@ -278,15 +282,13 @@ describe('Peers that send corrupt data (#126)', () => {
   }
 
   function resetLiar(): void {
-    liar.connections.splice(0).forEach((c) => c.socket.destroy());
+    liar.connections.splice(0).forEach((socket) => socket.destroy());
     liar.blocksServed = 0;
-    liar.leecherIsDone = () => false;
   }
 
   async function startAndRead(fixture: Fixture, withLiar: boolean): Promise<{ engine: TorrentEngine; data: Promise<Buffer> }> {
     const engine = newEngine();
     await engine.load(fixture.torrentPath);
-    liar.leecherIsDone = () => Boolean((engine as any).currentTorrent?.done);
     // The URL is sent only once the engine has probed the stream, which needs data.
     await addPeers(engine, withLiar);
     const data = readAll(await streamUrl());
@@ -336,7 +338,6 @@ describe('Peers that send corrupt data (#126)', () => {
     // The first torrent's stream URL is gone with its server.
     send.mockClear();
     await engine.load(second.torrentPath);
-    liar.leecherIsDone = () => Boolean((engine as any).currentTorrent?.done);
     // The URL is sent only once the engine has probed the stream, which needs data.
     (engine as any).currentTorrent.addPeer(`[${HONEST_HOST}]:${seeder.torrentPort}`);
     const secondData = readAll(await streamUrl());
