@@ -156,9 +156,9 @@ describe('Peers that send corrupt data (#126)', () => {
   let dir: string;
   let fixtures: Fixture[];
   let seeder: any;
-  let honestWireClosings: number;
   let liar: LyingPeer;
-  let liarDisconnected: boolean;
+  /** The leecher's peers by IP, and whether it hung up on them before its download was over. */
+  let peers: Map<string, 'kept' | 'dropped'>;
   let engines: TorrentEngine[];
 
   /** A few MB of high-bitrate noisy video: a couple of hundred pieces of 16 KB. */
@@ -179,7 +179,6 @@ describe('Peers that send corrupt data (#126)', () => {
     const torrent: any = await new Promise((resolve) =>
       seeder.seed(filePath, { pieceLength: PIECE_LENGTH, announce: [] }, resolve),
     );
-    torrent.on('wire', (wire: any) => wire.on('close', () => { honestWireClosings++; }));
     const torrentPath = path.join(dir, `${torrent.infoHash}.torrent`);
     fs.writeFileSync(torrentPath, torrent.torrentFile);
     const fixture = { filePath, bytes: fs.readFileSync(filePath), torrentPath, infoHash: torrent.infoHash };
@@ -205,14 +204,13 @@ describe('Peers that send corrupt data (#126)', () => {
 
     liar = new LyingPeer();
     await liar.listen();
-    honestWireClosings = 0;
     fixtures = [];
     for (const file of files) fixtures.push(await seed(file));
   }, 60_000);
 
   beforeEach(() => {
     engines = [];
-    liarDisconnected = false;
+    peers = new Map();
   });
 
   afterEach(async () => {
@@ -235,16 +233,17 @@ describe('Peers that send corrupt data (#126)', () => {
   }
 
   /**
-   * Notes when the leecher closes its connection to the liar. Watched on the leecher's
-   * own socket: with unsent data queued, macOS may tell the liar only seconds later, when
-   * the download is over. A finished torrent drops the peers it no longer needs, which is
-   * not a ban, so only a close during the download counts.
+   * Keeps `peers` up to date. Watched on the leecher's own sockets: the other side may
+   * hear of a close late, on macOS seconds later when unsent data is queued, so after the
+   * download is over or in the next test. A finished or removed torrent drops its peers
+   * too, which is not a ban, so only a close during the download counts.
    */
-  function watchLiarConnection(torrent: any): void {
+  function watchPeers(torrent: any): void {
     torrent.on('wire', (wire: any, peerId: string) => {
-      if (wire.remoteAddress !== LIAR_HOST) return;
+      const host = wire.remoteAddress.replace(/^\[|\]$/g, '');
+      if (!peers.has(host)) peers.set(host, 'kept');
       torrent._peers.get(peerId).conn.once('close', () => {
-        if (!torrent.done) liarDisconnected = true;
+        if (!torrent.done && !torrent.destroyed) peers.set(host, 'dropped');
       });
     });
   }
@@ -252,8 +251,8 @@ describe('Peers that send corrupt data (#126)', () => {
   /** The honest seed joins `honestDelay` ms after the liar, so the liar's blocks come first. */
   async function addPeers(engine: TorrentEngine, withLiar: boolean, honestDelay = HONEST_SEED_DELAY_MS): Promise<void> {
     const torrent = (engine as any).currentTorrent;
+    watchPeers(torrent);
     if (withLiar) {
-      watchLiarConnection(torrent);
       torrent.addPeer(liar.address);
       await sleep(honestDelay);
     }
@@ -264,7 +263,7 @@ describe('Peers that send corrupt data (#126)', () => {
     return vi.waitFor(
       () => {
         if (liar.blocksServed === 0) throw new Error('The liar never served a block: the harness is not exercising a ban');
-        if (!liarDisconnected) throw new Error('The leecher never closed the liar connection: not banned');
+        if (peers.get(LIAR_HOST) !== 'dropped') throw new Error('The leecher never closed the liar connection: not banned');
       },
       { timeout: BAN_TIMEOUT_MS, interval: 200 },
     );
@@ -298,25 +297,23 @@ describe('Peers that send corrupt data (#126)', () => {
 
   it('bans a peer that sends altered data and keeps the honest seed', async () => {
     const [first] = fixtures;
-    const closingsBefore = honestWireClosings;
     const { data } = await startAndRead(first, true);
 
     await liarGetsDisconnected();
     const received = await data;
 
     expect(received.equals(first.bytes)).toBe(true);
-    expect(honestWireClosings).toBe(closingsBefore);
+    expect(peers.get(HONEST_HOST)).toBe('kept');
   }, TEST_TIMEOUT_MS);
 
   it('bans no one when the only peer is honest', async () => {
     const [first] = fixtures;
-    const closingsBefore = honestWireClosings;
     const { data } = await startAndRead(first, false);
 
     const received = await data;
 
     expect(received.equals(first.bytes)).toBe(true);
-    expect(honestWireClosings).toBe(closingsBefore);
+    expect(peers.get(HONEST_HOST)).toBe('kept');
     expect(liar.connectionCount).toBe(0);
   }, TEST_TIMEOUT_MS);
 
