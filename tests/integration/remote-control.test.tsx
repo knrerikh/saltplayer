@@ -12,7 +12,7 @@ const ON: RemoteStatus = {
   urls: ['http://192.168.1.5:8642/?t=secret'],
   qrDataUrl: 'data:image/png;base64,AAAA',
   port: 8642,
-  expiresAt: new Date(2026, 10, 30, 12).getTime(),
+  expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
   portChanged: false,
 };
 const OFF: RemoteStatus = { enabled: false, urls: [], qrDataUrl: null, port: null, expiresAt: null, portChanged: false };
